@@ -2,18 +2,22 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/theme/app_colors.dart';
+import '../../../ads/game_end_ads.dart';
 import '../../../player/domain/power_up.dart';
 import '../../../player/providers/player_providers.dart';
 
 /// Three consumable lifelines shown above the answer grid — each tile
 /// shows its remaining free count, and still lights up after that if
-/// the player has enough coins to buy one more use on the spot.
+/// the player has enough coins to buy one more use on the spot. With
+/// neither, the tile offers one use in exchange for watching a rewarded
+/// ad (only while such an ad is loaded).
 class PowerUpTray extends ConsumerWidget {
   const PowerUpTray({
     super.key,
     required this.onFiftyFifty,
     required this.onTimeFreeze,
     required this.onRadar,
+    required this.onWatchAd,
     this.fiftyFiftyAvailable = true,
     this.radarAvailable = true,
   });
@@ -21,6 +25,7 @@ class PowerUpTray extends ConsumerWidget {
   final VoidCallback onFiftyFifty;
   final VoidCallback onTimeFreeze;
   final VoidCallback onRadar;
+  final ValueChanged<PowerUpType> onWatchAd;
 
   /// 50/50 and Radar only make sense once per question (there's nothing
   /// left to eliminate or reveal a second time); Time Freeze has no such
@@ -34,42 +39,59 @@ class PowerUpTray extends ConsumerWidget {
     final profile = ref.watch(playerProfileProvider);
     final notifier = ref.read(playerProfileProvider.notifier);
 
-    return Row(
-      children: [
-        Expanded(
-          child: _PowerUpButton(
-            type: PowerUpType.fiftyFifty,
-            count: profile.fiftyFiftyCount,
-            enabled:
-                fiftyFiftyAvailable && notifier.canUse(PowerUpType.fiftyFifty),
-            onTap: () {
-              if (notifier.usePowerUp(PowerUpType.fiftyFifty)) onFiftyFifty();
-            },
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: _PowerUpButton(
-            type: PowerUpType.timeFreeze,
-            count: profile.timeFreezeCount,
-            enabled: notifier.canUse(PowerUpType.timeFreeze),
-            onTap: () {
-              if (notifier.usePowerUp(PowerUpType.timeFreeze)) onTimeFreeze();
-            },
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: _PowerUpButton(
-            type: PowerUpType.radar,
-            count: profile.radarCount,
-            enabled: radarAvailable && notifier.canUse(PowerUpType.radar),
-            onTap: () {
-              if (notifier.usePowerUp(PowerUpType.radar)) onRadar();
-            },
-          ),
-        ),
-      ],
+    return ValueListenableBuilder<bool>(
+      valueListenable: RewardedManager.instance.available,
+      builder: (context, adReady, _) {
+        Widget tile(
+          PowerUpType type,
+          int count,
+          bool usableNow,
+          VoidCallback apply,
+        ) {
+          final canPay = notifier.canUse(type);
+          final offerAd = !canPay && adReady;
+          return Expanded(
+            child: _PowerUpButton(
+              type: type,
+              count: count,
+              offerAd: offerAd,
+              enabled: usableNow && (canPay || offerAd),
+              onTap: () {
+                if (offerAd) {
+                  onWatchAd(type);
+                } else if (notifier.usePowerUp(type)) {
+                  apply();
+                }
+              },
+            ),
+          );
+        }
+
+        return Row(
+          children: [
+            tile(
+              PowerUpType.fiftyFifty,
+              profile.fiftyFiftyCount,
+              fiftyFiftyAvailable,
+              onFiftyFifty,
+            ),
+            const SizedBox(width: 10),
+            tile(
+              PowerUpType.timeFreeze,
+              profile.timeFreezeCount,
+              true,
+              onTimeFreeze,
+            ),
+            const SizedBox(width: 10),
+            tile(
+              PowerUpType.radar,
+              profile.radarCount,
+              radarAvailable,
+              onRadar,
+            ),
+          ],
+        );
+      },
     );
   }
 }
@@ -80,10 +102,12 @@ class _PowerUpButton extends StatelessWidget {
     required this.count,
     required this.enabled,
     required this.onTap,
+    this.offerAd = false,
   });
 
   final PowerUpType type;
   final int count;
+  final bool offerAd;
   final bool enabled;
   final VoidCallback onTap;
 
@@ -118,7 +142,11 @@ class _PowerUpButton extends StatelessWidget {
               Icon(type.icon, size: 20, color: foreground),
               const SizedBox(height: 4),
               Text(
-                count > 0 ? '$count' : '${type.coinCost}c',
+                offerAd
+                    ? '▶ Ad'
+                    : count > 0
+                    ? '$count'
+                    : '${type.coinCost}c',
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: foreground,
                   fontWeight: FontWeight.w700,

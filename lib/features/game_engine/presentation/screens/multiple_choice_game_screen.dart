@@ -12,6 +12,8 @@ import '../../sound/sound_service.dart';
 import '../widgets/answer_option_button.dart';
 import '../widgets/combo_banner.dart';
 import '../widgets/power_up_tray.dart';
+import '../../../ads/game_end_ads.dart';
+import '../../../player/domain/power_up.dart';
 import '../widgets/radar_reveal.dart';
 import '../widgets/score_header.dart';
 import '../widgets/timer_bar.dart';
@@ -109,6 +111,54 @@ class _MultipleChoiceGameScreenState extends State<MultipleChoiceGameScreen> {
 
   void _useRadar() => setState(() => _radarRevealed = true);
 
+  /// One free use of [type] in exchange for a rewarded ad. The player is
+  /// asked first, and the clocks stay frozen until they're back.
+  Future<void> _watchAdFor(PowerUpType type) async {
+    final engine = _engine;
+    engine.pause();
+    if (!engine.isPaused) return;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Free ${type.label}'),
+        content: Text('Watch a short ad to use it once. ${type.description}.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('No thanks'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Watch ad'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || engine != _engine) return;
+
+    var earned = false;
+    final shown =
+        accepted == true &&
+        RewardedManager.instance.show(
+          () => earned = true,
+          onClosed: () {
+            if (earned) InterstitialManager.instance.noteOtherFullScreenAd();
+            if (!mounted || engine != _engine) return;
+            engine.resume();
+            if (!earned) return;
+            switch (type) {
+              case PowerUpType.fiftyFifty:
+                _useFiftyFifty();
+              case PowerUpType.timeFreeze:
+                _useTimeFreeze();
+              case PowerUpType.radar:
+                _useRadar();
+            }
+          },
+        );
+    if (!shown) engine.resume();
+  }
+
   void _playAgain() {
     _engine.removeListener(_onEngineTick);
     _engine.dispose();
@@ -161,6 +211,7 @@ class _MultipleChoiceGameScreenState extends State<MultipleChoiceGameScreen> {
                         onFiftyFifty: _useFiftyFifty,
                         onTimeFreeze: _useTimeFreeze,
                         onRadar: _useRadar,
+                        onWatchAd: _watchAdFor,
                       ),
                 IgnorePointer(
                   child: Align(
@@ -200,6 +251,7 @@ class _QuestionView extends StatelessWidget {
     required this.onFiftyFifty,
     required this.onTimeFreeze,
     required this.onRadar,
+    required this.onWatchAd,
     this.centerLabelBuilder,
   });
 
@@ -211,6 +263,7 @@ class _QuestionView extends StatelessWidget {
   final VoidCallback onFiftyFifty;
   final VoidCallback onTimeFreeze;
   final VoidCallback onRadar;
+  final ValueChanged<PowerUpType> onWatchAd;
 
   @override
   Widget build(BuildContext context) {
@@ -242,6 +295,7 @@ class _QuestionView extends StatelessWidget {
               onFiftyFifty: onFiftyFifty,
               onTimeFreeze: onTimeFreeze,
               onRadar: onRadar,
+              onWatchAd: onWatchAd,
               fiftyFiftyAvailable: eliminatedCca3s.isEmpty,
               radarAvailable: !radarRevealed,
             ),

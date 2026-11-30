@@ -17,7 +17,8 @@ class InterstitialManager {
 
   static final InterstitialManager instance = InterstitialManager._();
 
-  static const _showDelay = Duration(milliseconds: 900);
+  // Short, so the ad arrives before the player starts tapping buttons.
+  static const _showDelay = Duration(milliseconds: 400);
   static const _firstRetry = Duration(seconds: 30);
   static const _maxRetry = Duration(minutes: 5);
 
@@ -71,6 +72,10 @@ class InterstitialManager {
     );
     _retryTimer = Timer(Duration(seconds: seconds), _load);
   }
+
+  /// The player just sat through another full-screen ad (a rewarded one
+  /// during a game), so don't follow it with an interstitial straight away.
+  void noteOtherFullScreenAd() => _policy.markShown();
 
   /// Call once each time a game's results screen appears.
   void onGameFinished() {
@@ -164,21 +169,22 @@ class RewardedManager {
   }
 
   /// Shows the ad; [onReward] runs only if the player watched it through.
-  /// Returns false if no ad was ready.
-  bool show(VoidCallback onReward) {
+  /// [onClosed] runs once the ad is gone, whether or not it was rewarded.
+  /// Returns false (and calls neither) if no ad was ready.
+  bool show(VoidCallback onReward, {VoidCallback? onClosed}) {
     final ad = _ad;
     if (ad == null) return false;
     _ad = null;
     available.value = false;
-    ad.fullScreenContentCallback = FullScreenContentCallback(
-      onAdDismissedFullScreenContent: (ad) {
-        ad.dispose();
-        _load();
-      },
-      onAdFailedToShowFullScreenContent: (ad, error) {
-        ad.dispose();
-        _load();
-      },
+    void close(RewardedAd ad) {
+      ad.dispose();
+      _load();
+      onClosed?.call();
+    }
+
+    ad.fullScreenContentCallback = FullScreenContentCallback<RewardedAd>(
+      onAdDismissedFullScreenContent: close,
+      onAdFailedToShowFullScreenContent: (ad, error) => close(ad),
     );
     ad.show(onUserEarnedReward: (ad, reward) => onReward());
     return true;

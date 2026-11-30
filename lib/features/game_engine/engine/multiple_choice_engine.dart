@@ -24,7 +24,8 @@ class MultipleChoiceEngine extends ChangeNotifier {
     this.suddenDeath = false,
     this.globalTimeLimit,
     int? secondsPerQuestion,
-  }) : _secondsPerQuestion = secondsPerQuestion ?? difficulty.secondsPerQuestion,
+  }) : _secondsPerQuestion =
+           secondsPerQuestion ?? difficulty.secondsPerQuestion,
        timeRemaining = Duration(
          seconds: secondsPerQuestion ?? difficulty.secondsPerQuestion,
        );
@@ -78,6 +79,9 @@ class MultipleChoiceEngine extends ChangeNotifier {
   Duration _elapsedAtStop = Duration.zero;
   bool _running = false;
 
+  /// True while the clocks are frozen by [pause].
+  bool isPaused = false;
+
   Duration get _clockElapsed =>
       _running ? clock.now().difference(_startedAt!) : _elapsedAtStop;
 
@@ -94,19 +98,49 @@ class MultipleChoiceEngine extends ChangeNotifier {
     _startedAt = clock.now();
     _running = true;
     _startQuestionTimer();
+    _startGlobalTicker();
+  }
+
+  void _startGlobalTicker() {
     final limit = globalTimeLimit;
-    if (limit != null) {
-      _globalTicker = Timer.periodic(_tickInterval, (_) {
-        if (_clockElapsed >= limit) {
-          _globalTicker?.cancel();
-          _complete();
-        }
-      });
-    }
+    if (limit == null) return;
+    _globalTicker?.cancel();
+    _globalTicker = Timer.periodic(_tickInterval, (_) {
+      if (_clockElapsed >= limit) {
+        _globalTicker?.cancel();
+        _complete();
+      }
+    });
+  }
+
+  /// Freezes every clock while the player is away from the question (e.g.
+  /// watching an ad for a power-up). Only valid on an unanswered question.
+  void pause() {
+    if (isPaused || isComplete || answered || !_running) return;
+    _ticker?.cancel();
+    _globalTicker?.cancel();
+    _elapsedAtStop = _clockElapsed;
+    _running = false;
+    isPaused = true;
+  }
+
+  /// Restarts the clocks exactly where [pause] froze them.
+  void resume() {
+    if (!isPaused) return;
+    isPaused = false;
+    if (isComplete) return;
+    _startedAt = clock.now().subtract(_elapsedAtStop);
+    _running = true;
+    _runQuestionTicker();
+    _startGlobalTicker();
   }
 
   void _startQuestionTimer() {
     timeRemaining = timeAllotted;
+    _runQuestionTicker();
+  }
+
+  void _runQuestionTicker() {
     _ticker?.cancel();
     _ticker = Timer.periodic(_tickInterval, (_) {
       final next = timeRemaining - _tickInterval;
@@ -137,7 +171,7 @@ class MultipleChoiceEngine extends ChangeNotifier {
   }
 
   void submitAnswer(Country selected) {
-    if (answered || isComplete) return;
+    if (answered || isComplete || isPaused) return;
     _ticker?.cancel();
     final isCorrect = selected.cca3 == currentQuestion.correctAnswer.cca3;
     _applyAnswer(selected: selected, isCorrect: isCorrect);
